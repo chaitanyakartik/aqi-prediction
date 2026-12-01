@@ -1,0 +1,57 @@
+# One Postgres (warehouse db "aqi" + Airflow metadata db "airflow"), Airflow, and the Streamlit dashboard.
+# Credentials come from .env (copy .env.example). Ports are bound to localhost only.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/init:/docker-entrypoint-initdb.d:ro    # creates the "airflow" database on first start
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-43021}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      retries: 20
+
+  airflow:
+    image: apache/airflow:3.1.3
+    command: standalone                # scheduler + api-server + dag-processor + triggerer in one container
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres          # inside the compose network
+      POSTGRES_PORT: "5432"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/aqi/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # local coursework: no login screen
+      PYTHONPATH: /opt/aqi
+      DATA_DIR: /opt/aqi/data
+    volumes:
+      - ./:/opt/aqi                    # dags/, src/, sql/, data/
+    ports:
+      - "127.0.0.1:${AIRFLOW_HOST_PORT:-43046}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  dashboard:
+    build: ./app
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+    volumes:
+      - ./app:/app
+    ports:
+      - "127.0.0.1:${DASHBOARD_HOST_PORT:-43081}:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
